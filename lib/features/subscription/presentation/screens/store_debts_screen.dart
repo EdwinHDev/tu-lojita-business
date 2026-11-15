@@ -15,6 +15,8 @@ import 'package:tu_lojita_business/features/dashboard/presentation/widgets/home/
 import 'package:tu_lojita_business/features/orders/presentation/widgets/order_detail/order_detail_helpers.dart';
 import '../../domain/entities/platform_payment_method.dart';
 import '../providers/subscription_provider.dart';
+import '../widgets/commission_cycle_timeline_card.dart';
+import '../widgets/commission_guides_catalog.dart';
 import '../widgets/platform_payment_method_card.dart';
 import '../widgets/platform_qr_dialog.dart';
 
@@ -42,6 +44,7 @@ class _StoreDebtsScreenState extends ConsumerState<StoreDebtsScreen> {
 
   String _ordersFilter = 'all';
   bool _isLoadingOrdersOnly = false;
+  bool _showPaymentMethodsWhenIdle = false;
   Map<String, int> _summaryCounts = const {
     'all': 0,
     'pending': 0,
@@ -420,6 +423,45 @@ class _StoreDebtsScreenState extends ConsumerState<StoreDebtsScreen> {
     return (fineValue * 100).round() / 100;
   }
 
+  String? _fineRuleSummary(Map<String, dynamic>? settings) {
+    if (settings == null) return null;
+    final fineType = (settings['fineType'] ?? 'PERCENTAGE').toString();
+    final fineValue = _toDouble(settings['fineValue']);
+    if (fineValue <= 0) return null;
+    if (fineType == 'PERCENTAGE') {
+      final formatted = fineValue == fineValue.roundToDouble()
+          ? fineValue.toStringAsFixed(0)
+          : fineValue.toStringAsFixed(2);
+      return '$formatted% sobre el saldo pendiente al cierre';
+    }
+    return '\$${fineValue.toStringAsFixed(2)} USD fijo por mora';
+  }
+
+  CommissionCyclePhase _resolveCyclePhase({
+    required bool isSuspended,
+    required bool hasPendingReport,
+    required double debt,
+    required bool hasOpenBilling,
+    required int? daysRemaining,
+  }) {
+    if (isSuspended) return CommissionCyclePhase.suspended;
+    if (hasPendingReport) return CommissionCyclePhase.inReview;
+    if (debt <= 0) return CommissionCyclePhase.settled;
+    if (!hasOpenBilling) return CommissionCyclePhase.accumulating;
+    if (daysRemaining == 0) return CommissionCyclePhase.closingToday;
+    return CommissionCyclePhase.paymentWindowOpen;
+  }
+
+  int _resolveBufferHours() {
+    final settings = _debtData?['settings'];
+    if (settings is Map && settings['paymentConfirmationBufferHours'] is num) {
+      return (settings['paymentConfirmationBufferHours'] as num)
+          .toInt()
+          .clamp(0, 24);
+    }
+    return 5;
+  }
+
   @override
   Widget build(BuildContext context) {
     // Watch subscription provider as fallback when API payload omits methods
@@ -436,6 +478,18 @@ class _StoreDebtsScreenState extends ConsumerState<StoreDebtsScreen> {
         ),
         centerTitle: true,
         actions: [
+          IconButton(
+            tooltip: '¿Cómo funciona?',
+            icon: const Icon(
+              Icons.help_outline_rounded,
+              color: TuLojitaBrandColors.indigo600,
+              size: 21,
+            ),
+            onPressed: () => CommissionGuidesCatalog.showWeeklyCycleOverview(
+              context,
+              bufferHours: _resolveBufferHours(),
+            ),
+          ),
           IconButton(
             tooltip: 'Actualizar',
             icon: const HugeIcon(
@@ -510,6 +564,22 @@ class _StoreDebtsScreenState extends ConsumerState<StoreDebtsScreen> {
         : null;
     final daysRemaining = _daysRemaining(deadline);
     final gracePeriodDays = (settings?['gracePeriodDays'] as num?)?.toInt() ?? 3;
+    final bufferHours = (settings?['paymentConfirmationBufferHours'] as num?)
+            ?.toInt()
+            .clamp(0, 24) ??
+        5;
+    final hasOpenBilling = billing != null;
+    final cyclePhase = _resolveCyclePhase(
+      isSuspended: isSuspended,
+      hasPendingReport: hasPendingReport,
+      debt: debt,
+      hasOpenBilling: hasOpenBilling,
+      daysRemaining: daysRemaining,
+    );
+    final fineRuleSummary = _fineRuleSummary(settings);
+    final hasActivePayableDebt = debt > 0 && !hasPendingReport;
+    final showPaymentMethodsList =
+        hasActivePayableDebt || _showPaymentMethodsWhenIdle;
     final finePreview =
         (!isSuspended && billingFine == 0 && debt > 0)
             ? _computeFinePreview(debt, settings)
@@ -525,12 +595,14 @@ class _StoreDebtsScreenState extends ConsumerState<StoreDebtsScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _ContextualStatusBanner(
+              phase: cyclePhase,
               isSuspended: isSuspended,
               debt: debt,
               hasPendingReport: hasPendingReport,
               deadline: deadline,
               daysRemaining: daysRemaining,
               gracePeriodDays: gracePeriodDays,
+              bufferHours: bufferHours,
               finePreview: finePreview,
             ),
             if (showRejectedAlert) ...[
@@ -545,6 +617,7 @@ class _StoreDebtsScreenState extends ConsumerState<StoreDebtsScreen> {
             ],
             const SizedBox(height: 14),
             _DebtHeroAndBreakdownCard(
+              phase: cyclePhase,
               debt: debt,
               isSuspended: isSuspended,
               hasPendingReport: hasPendingReport,
@@ -552,34 +625,58 @@ class _StoreDebtsScreenState extends ConsumerState<StoreDebtsScreen> {
                   billing != null ? billingCommission : debt,
               fineAmount: billingFine,
               paidAmount: billingPaid,
-              hasOpenBilling: billing != null,
-              onReportPayment: (debt > 0 && !hasPendingReport)
-                  ? () => _showReportPaymentModal()
-                  : null,
+              hasOpenBilling: hasOpenBilling,
+              onReportPayment:
+                  hasActivePayableDebt ? () => _showReportPaymentModal() : null,
             ),
-            const SizedBox(height: 20),
-            const _SectionHeader(
-              title: '¿Cómo y dónde pagar?',
-              subtitle:
-                  'Copia los datos de una cuenta oficial, paga el monto en Bolívares según la tasa del día y adjunta tu comprobante.',
+            const SizedBox(height: 14),
+            CommissionCycleTimelineCard(
+              phase: cyclePhase,
+              bufferHours: bufferHours,
+              fineRuleSummary: fineRuleSummary,
             ),
             const SizedBox(height: 10),
-            if (methods.isEmpty)
-              _EmptyBentoBox(
-                text:
-                    'No hay cuentas receptoras configuradas en este momento. Intenta actualizar.',
-              )
-            else
-              ...methods.map(
-                (m) => PlatformPaymentMethodCard(
-                  method: m,
-                  isDarkOverride: false,
-                  selectionLabel: 'Reportar con esta cuenta',
-                  onSelectMethod: (debt > 0 && !hasPendingReport)
-                      ? () => _showReportPaymentModal(preselectedMethod: m)
-                      : null,
+            _QuickGuideChipsRow(
+              bufferHours: bufferHours,
+              fineRuleSummary: fineRuleSummary,
+            ),
+            const SizedBox(height: 20),
+            if (hasActivePayableDebt) ...[
+              const _SectionHeader(
+                title: '¿Cómo y dónde pagar?',
+                subtitle:
+                    'Copia los datos de una cuenta oficial, paga el monto en Bolívares según la tasa del día y adjunta tu comprobante.',
+              ),
+              const SizedBox(height: 10),
+            ] else ...[
+              _IdlePaymentMethodsToggleCard(
+                hasPendingReport: hasPendingReport,
+                isExpanded: _showPaymentMethodsWhenIdle,
+                onToggle: () => setState(
+                  () => _showPaymentMethodsWhenIdle =
+                      !_showPaymentMethodsWhenIdle,
                 ),
               ),
+              if (showPaymentMethodsList) const SizedBox(height: 10),
+            ],
+            if (showPaymentMethodsList) ...[
+              if (methods.isEmpty)
+                const _EmptyBentoBox(
+                  text:
+                      'No hay cuentas receptoras configuradas en este momento. Intenta actualizar.',
+                )
+              else
+                ...methods.map(
+                  (m) => PlatformPaymentMethodCard(
+                    method: m,
+                    isDarkOverride: false,
+                    selectionLabel: 'Reportar con esta cuenta',
+                    onSelectMethod: hasActivePayableDebt
+                        ? () => _showReportPaymentModal(preselectedMethod: m)
+                        : null,
+                  ),
+                ),
+            ],
             const SizedBox(height: 20),
             const _SectionHeader(
               title: 'Historial de reportes de pago',
@@ -726,6 +823,176 @@ class _SectionHeader extends StatelessWidget {
   }
 }
 
+class _QuickGuideChipsRow extends StatelessWidget {
+  final int bufferHours;
+  final String? fineRuleSummary;
+
+  const _QuickGuideChipsRow({
+    required this.bufferHours,
+    this.fineRuleSummary,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final recHours = CommissionGuidesCatalog.recommendedAdvanceHours(bufferHours);
+
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        _GuidePillButton(
+          label: '¿Cómo funciona?',
+          icon: Icons.help_outline_rounded,
+          onTap: () => CommissionGuidesCatalog.showWeeklyCycleOverview(
+            context,
+            bufferHours: bufferHours,
+          ),
+        ),
+        _GuidePillButton(
+          label: '¿Qué es En acumulación?',
+          icon: Icons.savings_outlined,
+          onTap: () =>
+              CommissionGuidesCatalog.showAccumulationVsCollection(context),
+        ),
+        _GuidePillButton(
+          label: '¿Por qué pagar ${recHours}h antes?',
+          icon: Icons.verified_user_outlined,
+          onTap: () => CommissionGuidesCatalog.showVerificationBuffer(
+            context,
+            bufferHours: bufferHours,
+          ),
+        ),
+        _GuidePillButton(
+          label: '¿Cuándo hay multa o pausa?',
+          icon: Icons.info_outline_rounded,
+          onTap: () => CommissionGuidesCatalog.showGraceAndSuspension(
+            context,
+            fineRuleSummary: fineRuleSummary,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _GuidePillButton extends StatelessWidget {
+  final String label;
+  final IconData icon;
+  final VoidCallback onTap;
+
+  const _GuidePillButton({
+    required this.label,
+    required this.icon,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: TuLojitaBrandColors.surface,
+      borderRadius: BorderRadius.circular(20),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(20),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: TuLojitaBrandColors.borderSubtle),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 14, color: TuLojitaBrandColors.indigo600),
+              const SizedBox(width: 5),
+              Flexible(
+                child: Text(
+                  label,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: TuLojitaBrandColors.inkPrimary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _IdlePaymentMethodsToggleCard extends StatelessWidget {
+  final bool hasPendingReport;
+  final bool isExpanded;
+  final VoidCallback onToggle;
+
+  const _IdlePaymentMethodsToggleCard({
+    required this.hasPendingReport,
+    required this.isExpanded,
+    required this.onToggle,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: TuLojitaBrandColors.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: TuLojitaBrandColors.borderSubtle),
+      ),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.account_balance_outlined,
+            size: 18,
+            color: TuLojitaBrandColors.indigo600,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Cuentas oficiales de la plataforma',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    color: TuLojitaBrandColors.inkPrimary,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  hasPendingReport
+                      ? 'Contraídas mientras validamos tu comprobante'
+                      : 'Despliega si quieres consultar cuentas o adelantar pagos',
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    color: TuLojitaBrandColors.inkSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          TextButton(
+            onPressed: onToggle,
+            child: Text(
+              isExpanded ? 'Ocultar' : 'Ver cuentas',
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: TuLojitaBrandColors.indigo600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _EmptyBentoBox extends StatelessWidget {
   final String text;
 
@@ -756,35 +1023,42 @@ class _EmptyBentoBox extends StatelessWidget {
 }
 
 class _ContextualStatusBanner extends StatelessWidget {
+  final CommissionCyclePhase phase;
   final bool isSuspended;
   final double debt;
   final bool hasPendingReport;
   final DateTime? deadline;
   final int? daysRemaining;
   final int gracePeriodDays;
+  final int bufferHours;
   final double finePreview;
 
   const _ContextualStatusBanner({
+    required this.phase,
     required this.isSuspended,
     required this.debt,
     required this.hasPendingReport,
     required this.deadline,
     required this.daysRemaining,
     required this.gracePeriodDays,
+    required this.bufferHours,
     required this.finePreview,
   });
 
   @override
   Widget build(BuildContext context) {
+    final safeBuffer = bufferHours < 0 ? 0 : bufferHours;
+    final recHours = CommissionGuidesCatalog.recommendedAdvanceHours(safeBuffer);
+
     if (isSuspended && hasPendingReport) {
       return _BannerCard(
         bgColor: TuLojitaBrandColors.indigo50,
         borderColor: TuLojitaBrandColors.indigo600.withValues(alpha: 0.35),
         icon: HugeIcons.strokeRoundedClock01,
         accentColor: TuLojitaBrandColors.indigo700,
-        title: 'Pago en revisión · Tienda suspendida temporalmente',
+        title: 'Pago en revisión · Tienda en pausa temporal',
         body:
-            'Recibimos tu comprobante y lo estamos validando. Si cubre el total adeudado, tu tienda y productos se reactivarán automáticamente al aprobarse.',
+            'Recibimos tu comprobante y lo estamos validando. Si cubre el total adeudado, tu tienda y catálogo se reactivarán automáticamente al aprobarse.',
       );
     }
 
@@ -796,11 +1070,14 @@ class _ContextualStatusBanner extends StatelessWidget {
         accentColor: TuLojitaBrandColors.danger,
         title: 'TIENDA SUSPENDIDA POR MORA',
         body:
-            'Tu catálogo y productos están ocultos del público por facturas vencidas.\n1. Elige una cuenta oficial abajo y paga el monto en Bolívares según la tasa del día.\n2. Adjunta tu comprobante con el botón de pago.\n3. Al aprobarse el monto total, tu tienda se reactiva automáticamente.',
+            'Tu catálogo está en pausa temporal hasta regularizar el saldo.\n1. Elige una cuenta oficial abajo y paga el monto en Bolívares según la tasa del día.\n2. Adjunta tu comprobante con el botón de pago.\n3. Al aprobarse el monto total, tu tienda se reactiva automáticamente.',
       );
     }
 
     if (hasPendingReport) {
+      final marginText = safeBuffer > 0
+          ? 'Los comprobantes enviados al menos $safeBuffer h antes del cierre del miércoles quedan protegidos mientras concluye la verificación.'
+          : 'Tus recordatorios se pausan mientras nuestro equipo confirma tu comprobante.';
       return _BannerCard(
         bgColor: TuLojitaBrandColors.indigo50,
         borderColor: TuLojitaBrandColors.indigo600.withValues(alpha: 0.35),
@@ -808,7 +1085,19 @@ class _ContextualStatusBanner extends StatelessWidget {
         accentColor: TuLojitaBrandColors.indigo700,
         title: 'Comprobante de pago en revisión',
         body:
-            'Ya recibimos tu reporte de pago y nuestro equipo lo está verificando. Tus recordatorios diarios están pausados mientras concluye la auditoría.',
+            'Ya recibimos tu reporte de pago y lo estamos verificando. $marginText',
+      );
+    }
+
+    if (phase == CommissionCyclePhase.accumulating && debt > 0) {
+      return _BannerCard(
+        bgColor: TuLojitaBrandColors.indigo50,
+        borderColor: TuLojitaBrandColors.indigo600.withValues(alpha: 0.28),
+        icon: HugeIcons.strokeRoundedClock01,
+        accentColor: TuLojitaBrandColors.indigo700,
+        title: 'Jueves a Domingo · En acumulación',
+        body:
+            'Estas comisiones corresponden a ventas recientes. Tu ventana semanal de pago abre el lunes (Lun–Mié), sin cortes ni multas hoy. El miércoles 11:59 PM VET cierra ese período; te recomendamos pagar al menos $recHours h antes para confirmarlo a tiempo.',
       );
     }
 
@@ -816,25 +1105,40 @@ class _ContextualStatusBanner extends StatelessWidget {
       final dateStr = deadline != null
           ? DateFormat('dd/MM/yyyy').format(deadline!.toLocal())
           : null;
+      final isClosingToday = phase == CommissionCyclePhase.closingToday;
       final String title;
-      if (daysRemaining == null) {
-        title = 'Período de gracia activo ($gracePeriodDays días)';
-      } else if (daysRemaining == 0) {
-        title = 'Último día para pagar comisiones';
+      final String body;
+      final marginDetail = safeBuffer > 0
+          ? ' (margen mínimo de verificación: $safeBuffer h previas al cierre)'
+          : '';
+
+      if (isClosingToday) {
+        title = 'Miércoles · Hoy cierra tu ventana de pago';
+        body =
+            'El período semanal cierra hoy miércoles${dateStr != null ? ' $dateStr' : ''} a las 11:59 PM VET. Recuerda pagar al menos $recHours horas antes$marginDetail porque cada pago requiere confirmación manual.';
       } else if (daysRemaining == 1) {
-        title = 'Queda 1 día antes del vencimiento';
+        title = 'Mañana miércoles cierra tu ventana de pago';
+        body =
+            'Tu período semanal (Lun–Mié) cierra mañana miércoles${dateStr != null ? ' $dateStr' : ''} a las 11:59 PM VET. Procura pagar al menos $recHours horas antes$marginDetail para evitar recargos y pausas temporales.';
       } else {
-        title = 'Quedan $daysRemaining días del período de gracia';
+        title = 'Lun–Mié · Ventana de pago abierta ($gracePeriodDays días)';
+        body =
+            'El lunes abrió tu período amigable para pagar comisiones${dateStr != null ? ' (cierra el $dateStr a las 11:59 PM VET)' : ' (cierra el miércoles a las 11:59 PM VET)'}. Te recomendamos pagar al menos $recHours horas antes para confirmar tu comprobante con calma.';
       }
 
       return _BannerCard(
-        bgColor: TuLojitaBrandColors.amber50,
-        borderColor: TuLojitaBrandColors.amber400,
+        bgColor: isClosingToday
+            ? TuLojitaBrandColors.amber50
+            : TuLojitaBrandColors.indigo50,
+        borderColor: isClosingToday
+            ? TuLojitaBrandColors.amber400
+            : TuLojitaBrandColors.indigo600.withValues(alpha: 0.28),
         icon: HugeIcons.strokeRoundedClock01,
-        accentColor: TuLojitaBrandColors.amber800,
+        accentColor: isClosingToday
+            ? TuLojitaBrandColors.amber800
+            : TuLojitaBrandColors.indigo700,
         title: title,
-        body:
-            '${dateStr != null ? 'Fecha límite: $dateStr (11:59 PM). ' : ''}Reporta tu pago antes del vencimiento para evitar la suspensión de tu catálogo.',
+        body: body,
         extra: finePreview > 0
             ? Padding(
                 padding: const EdgeInsets.only(top: 6),
@@ -843,26 +1147,32 @@ class _ContextualStatusBanner extends StatelessWidget {
                   runSpacing: 2,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    const Text(
-                      'Multa por mora al vencer:',
+                    Text(
+                      'Recargo si vence sin confirmar:',
                       style: TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w700,
-                        color: TuLojitaBrandColors.amber800,
+                        color: isClosingToday
+                            ? TuLojitaBrandColors.amber800
+                            : TuLojitaBrandColors.indigo700,
                       ),
                     ),
                     DualPriceText(
                       amountInUsd: finePreview,
                       isInline: true,
-                      usdStyle: const TextStyle(
+                      usdStyle: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w800,
-                        color: TuLojitaBrandColors.amber800,
+                        color: isClosingToday
+                            ? TuLojitaBrandColors.amber800
+                            : TuLojitaBrandColors.indigo700,
                       ),
-                      bsStyle: const TextStyle(
+                      bsStyle: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w600,
-                        color: TuLojitaBrandColors.amber700,
+                        color: isClosingToday
+                            ? TuLojitaBrandColors.amber700
+                            : TuLojitaBrandColors.indigo600,
                       ),
                     ),
                   ],
@@ -1035,6 +1345,7 @@ class _RejectedReportBanner extends StatelessWidget {
 }
 
 class _DebtHeroAndBreakdownCard extends StatelessWidget {
+  final CommissionCyclePhase phase;
   final double debt;
   final bool isSuspended;
   final bool hasPendingReport;
@@ -1045,6 +1356,7 @@ class _DebtHeroAndBreakdownCard extends StatelessWidget {
   final VoidCallback? onReportPayment;
 
   const _DebtHeroAndBreakdownCard({
+    required this.phase,
     required this.debt,
     required this.isSuspended,
     required this.hasPendingReport,
@@ -1055,8 +1367,30 @@ class _DebtHeroAndBreakdownCard extends StatelessWidget {
     required this.onReportPayment,
   });
 
+  Color _heroAmountColor() {
+    if (debt <= 0) return TuLojitaBrandColors.positive;
+    if (isSuspended || fineAmount > 0) return TuLojitaBrandColors.danger;
+    if (phase == CommissionCyclePhase.closingToday) {
+      return TuLojitaBrandColors.amber800;
+    }
+    return TuLojitaBrandColors.inkPrimary;
+  }
+
+  String _heroCaption() {
+    if (debt <= 0) return 'Saldo pendiente con la plataforma';
+    if (phase == CommissionCyclePhase.accumulating) {
+      return 'Comisiones acumuladas (ventana abre el lunes)';
+    }
+    if (hasPendingReport) {
+      return 'Saldo reportado en verificación';
+    }
+    return 'Total en comisiones por liquidar';
+  }
+
   @override
   Widget build(BuildContext context) {
+    final showActionArea = debt > 0 || isSuspended;
+
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
@@ -1076,10 +1410,10 @@ class _DebtHeroAndBreakdownCard extends StatelessWidget {
       ),
       child: Column(
         children: [
-          const Text(
-            'Total en comisiones por liquidar',
+          Text(
+            _heroCaption(),
             textAlign: TextAlign.center,
-            style: TextStyle(
+            style: const TextStyle(
               fontSize: 12.5,
               color: TuLojitaBrandColors.inkSecondary,
               fontWeight: FontWeight.w700,
@@ -1092,9 +1426,7 @@ class _DebtHeroAndBreakdownCard extends StatelessWidget {
             usdStyle: TextStyle(
               fontSize: 32,
               fontWeight: FontWeight.w900,
-              color: debt > 0
-                  ? TuLojitaBrandColors.danger
-                  : TuLojitaBrandColors.positive,
+              color: _heroAmountColor(),
               letterSpacing: -1,
             ),
             bsStyle: const TextStyle(
@@ -1147,49 +1479,51 @@ class _DebtHeroAndBreakdownCard extends StatelessWidget {
                     label: 'Total a pagar',
                     amountUsd: debt,
                     isBold: true,
-                    valueColor: debt > 0
-                        ? TuLojitaBrandColors.inkPrimary
-                        : TuLojitaBrandColors.positive,
+                    valueColor: _heroAmountColor(),
                   ),
                 ],
               ),
             ),
           ],
-          const SizedBox(height: 16),
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton.icon(
-              onPressed: onReportPayment,
-              icon: HugeIcon(
-                icon: hasPendingReport
-                    ? HugeIcons.strokeRoundedClock01
-                    : HugeIcons.strokeRoundedCheckmarkCircle02,
-                color: Colors.white,
-                size: 18,
-              ),
-              label: Text(
-                hasPendingReport
-                    ? 'Pago en revisión administrativa'
-                    : isSuspended && debt > 0
-                        ? 'Pagar y Reactivar Tienda'
-                        : 'Reportar Pago de Comisiones',
-                style: const TextStyle(fontWeight: FontWeight.w800),
-              ),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: isSuspended && !hasPendingReport && debt > 0
-                    ? TuLojitaBrandColors.danger
-                    : TuLojitaBrandColors.indigo600,
-                disabledBackgroundColor: TuLojitaBrandColors.borderMuted,
-                disabledForegroundColor: TuLojitaBrandColors.inkSecondary,
-                foregroundColor: Colors.white,
-                elevation: 0,
-                minimumSize: const Size(double.infinity, 48),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
+          if (showActionArea) ...[
+            const SizedBox(height: 16),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                onPressed: onReportPayment,
+                icon: HugeIcon(
+                  icon: hasPendingReport
+                      ? HugeIcons.strokeRoundedClock01
+                      : HugeIcons.strokeRoundedCheckmarkCircle02,
+                  color: hasPendingReport
+                      ? TuLojitaBrandColors.inkSecondary
+                      : Colors.white,
+                  size: 18,
+                ),
+                label: Text(
+                  hasPendingReport
+                      ? 'Pago en revisión administrativa'
+                      : isSuspended && debt > 0
+                          ? 'Pagar y Reactivar Tienda'
+                          : 'Reportar Pago de Comisiones',
+                  style: const TextStyle(fontWeight: FontWeight.w800),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: isSuspended && !hasPendingReport && debt > 0
+                      ? TuLojitaBrandColors.danger
+                      : TuLojitaBrandColors.indigo600,
+                  disabledBackgroundColor: TuLojitaBrandColors.borderMuted,
+                  disabledForegroundColor: TuLojitaBrandColors.inkSecondary,
+                  foregroundColor: Colors.white,
+                  elevation: 0,
+                  minimumSize: const Size(double.infinity, 48),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
                 ),
               ),
             ),
-          ),
+          ],
         ],
       ),
     );

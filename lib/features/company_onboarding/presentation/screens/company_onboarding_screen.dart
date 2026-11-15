@@ -9,6 +9,7 @@ import 'package:tu_lojita_business/features/auth/presentation/providers/auth_not
 import 'package:tu_lojita_business/features/company_onboarding/presentation/providers/company_onboarding_providers.dart';
 import 'package:tu_lojita_business/features/company_onboarding/presentation/providers/company_onboarding_state.dart';
 import 'package:tu_lojita_business/core/config/envs.dart';
+import 'package:tu_lojita_business/core/utils/durable_image_staging.dart';
 import 'package:tu_lojita_business/core/utils/notification_service.dart';
 import 'package:tu_lojita_business/features/categories/presentation/widgets/category_selection_bottom_sheet.dart';
 import 'package:tu_lojita_business/features/company_onboarding/presentation/widgets/rif_input_field.dart';
@@ -115,9 +116,18 @@ class _CompanyOnboardingScreenState extends ConsumerState<CompanyOnboardingScree
       if (pickedFile != null && mounted) {
         final adjustedFile = await LogoCropDialog.show(context, File(pickedFile.path));
         if (adjustedFile != null && mounted) {
+          final stagedLogo = await DurableImageStaging.instance.persistPickedFile(
+            adjustedFile,
+            prefix: 'logo_crop',
+          );
+          final previousLogo = _logoFile;
+          if (!mounted) return;
           setState(() {
-            _logoFile = adjustedFile;
+            _logoFile = stagedLogo;
           });
+          if (previousLogo != null && previousLogo.path != stagedLogo.path) {
+            await DurableImageStaging.instance.safeDelete(previousLogo);
+          }
         }
       }
     } finally {
@@ -170,11 +180,29 @@ class _CompanyOnboardingScreenState extends ConsumerState<CompanyOnboardingScree
   }
 
   Future<void> _pickReceiptImage(ImageSource source) async {
-    final picked = await _picker.pickImage(source: source, imageQuality: 80);
-    if (picked != null && mounted) {
-      setState(() {
-        _receiptFile = File(picked.path);
-      });
+    try {
+      final picked = await _picker.pickImage(source: source, imageQuality: 80);
+      if (picked != null && mounted) {
+        final stagedReceipt = await DurableImageStaging.instance.persistPickedFile(
+          File(picked.path),
+          prefix: 'onboarding_receipt',
+        );
+        final previousReceipt = _receiptFile;
+        if (!mounted) return;
+        setState(() {
+          _receiptFile = stagedReceipt;
+        });
+        if (previousReceipt != null && previousReceipt.path != stagedReceipt.path) {
+          await DurableImageStaging.instance.safeDelete(previousReceipt);
+        }
+      }
+    } catch (_) {
+      if (mounted) {
+        NotificationService.showError(
+          context,
+          'No se pudo preparar el comprobante seleccionado. Intenta nuevamente.',
+        );
+      }
     }
   }
 
@@ -235,6 +263,34 @@ class _CompanyOnboardingScreenState extends ConsumerState<CompanyOnboardingScree
       return;
     }
 
+    if (_logoFile != null && !await _logoFile!.exists()) {
+      final staleLogo = _logoFile;
+      if (mounted) {
+        setState(() => _logoFile = null);
+        NotificationService.showWarning(
+          context,
+          'El logo seleccionado ya no está disponible en el dispositivo. Por favor vuelve a seleccionarlo.',
+        );
+        _goToStep(0);
+      }
+      await DurableImageStaging.instance.safeDelete(staleLogo);
+      return;
+    }
+
+    if (!await _receiptFile!.exists()) {
+      final staleReceipt = _receiptFile;
+      if (mounted) {
+        setState(() => _receiptFile = null);
+        NotificationService.showWarning(
+          context,
+          'La imagen del comprobante ya no está disponible. Por favor adjúntala nuevamente.',
+        );
+      }
+      await DurableImageStaging.instance.safeDelete(staleReceipt);
+      return;
+    }
+
+    if (!mounted) return;
     setState(() {
       _isSubmitting = true;
       _submittingStatusText = 'Creando empresa y subiendo logo...';
@@ -305,6 +361,8 @@ class _CompanyOnboardingScreenState extends ConsumerState<CompanyOnboardingScree
         return;
       }
 
+      await DurableImageStaging.instance.safeDelete(_logoFile);
+
       // 2. Reportar pago de membresía
       progressStatus.value = 'Enviando comprobante de pago...';
       if (mounted) {
@@ -337,6 +395,8 @@ class _CompanyOnboardingScreenState extends ConsumerState<CompanyOnboardingScree
       Navigator.of(context, rootNavigator: true).pop();
 
       if (paymentReported) {
+        await DurableImageStaging.instance.safeDelete(_receiptFile);
+        if (!mounted) return;
         NotificationService.showSuccess(
           context,
           '¡Empresa registrada y pago enviado para verificación!',
@@ -1232,7 +1292,11 @@ class _CompanyOnboardingScreenState extends ConsumerState<CompanyOnboardingScree
                         ),
                         if (!_isSubmitting)
                           IconButton(
-                            onPressed: () => setState(() => _receiptFile = null),
+                            onPressed: () {
+                              final previousReceipt = _receiptFile;
+                              setState(() => _receiptFile = null);
+                              DurableImageStaging.instance.safeDelete(previousReceipt);
+                            },
                             icon: const CircleAvatar(
                               backgroundColor: Colors.black54,
                               radius: 14,

@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:hugeicons/hugeicons.dart';
+import 'package:tu_lojita_business/core/utils/durable_image_staging.dart';
 
 class LogoCropDialog extends StatefulWidget {
   final File imageFile;
@@ -93,17 +94,30 @@ class _LogoCropDialogState extends State<LogoCropDialog> {
       }
 
       final bytes = byteData.buffer.asUint8List();
-      final tempDir = Directory.systemTemp;
-      final fileName = 'logo_crop_${DateTime.now().millisecondsSinceEpoch}.png';
-      final croppedFile = File('${tempDir.path}/$fileName');
-      await croppedFile.writeAsBytes(bytes);
+      final croppedFile = await DurableImageStaging.instance.writeBytes(
+        bytes,
+        prefix: 'logo_crop',
+        extension: 'png',
+      );
 
       if (mounted) {
         Navigator.pop(context, croppedFile);
       }
     } catch (e) {
       if (mounted) {
-        Navigator.pop(context, widget.imageFile);
+        try {
+          final fallbackFile = await DurableImageStaging.instance.persistPickedFile(
+            widget.imageFile,
+            prefix: 'logo_fallback',
+          );
+          if (mounted) {
+            Navigator.pop(context, fallbackFile);
+          }
+        } catch (_) {
+          if (mounted) {
+            Navigator.pop(context, widget.imageFile);
+          }
+        }
       }
     } finally {
       if (mounted) setState(() => _isProcessing = false);

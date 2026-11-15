@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:tu_lojita_business/core/utils/durable_image_staging.dart';
 import 'package:tu_lojita_business/core/utils/notification_service.dart';
 import '../../domain/entities/store_ai_models.dart';
 import '../providers/store_ai_providers.dart';
@@ -136,11 +137,11 @@ class _AiImageEnhancerSheetState extends ConsumerState<AiImageEnhancerSheet> {
     setState(() => _isSavingTempFile = true);
     try {
       final ext = _extensionForMime(result.mimeType);
-      final tempDir = await Directory.systemTemp.createTemp('tulojita_ai_');
-      final filePath =
-          '${tempDir.path}${Platform.pathSeparator}ai_enhanced_${DateTime.now().millisecondsSinceEpoch}.$ext';
-      final file = File(filePath);
-      await file.writeAsBytes(result.bytes, flush: true);
+      final file = await DurableImageStaging.instance.writeBytes(
+        result.bytes,
+        prefix: 'ai_enhanced',
+        extension: ext,
+      );
 
       ref.invalidate(storeAiCatalogProvider(widget.storeId));
       ref.invalidate(storeAiSettingsProvider(widget.storeId));

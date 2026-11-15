@@ -346,9 +346,13 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.text('Quedan 2 días del período de gracia'), findsOneWidget);
-        expect(find.text('Multa por mora al vencer:'), findsOneWidget);
+        expect(
+          find.text('Lun–Mié · Ventana de pago abierta (3 días)'),
+          findsOneWidget,
+        );
+        expect(find.text('Recargo si vence sin confirmar:'), findsOneWidget);
         expect(find.text('Reportar Pago de Comisiones'), findsOneWidget);
+        expect(find.text('Cómo va tu ciclo esta semana'), findsOneWidget);
       },
     );
 
@@ -1025,6 +1029,151 @@ void main() {
         expect(find.text('Liquidada en corte #BILL'), findsOneWidget);
 
         // Verify zero RenderFlex overflows at 320px
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'renders calm Thu-Sun accumulation state, interactive 4-step timeline with dynamic bufferHours, and opens contextual guide sheets',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(360, 780));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        final dioAccum = _buildMockDio(() async => {
+              'store': {
+                'id': 'store-accum',
+                'name': 'Bodega Calm',
+                'status': 'ACTIVE',
+                'accumulatedCommissionDebt': 14.5,
+              },
+              'currentBilling': null,
+              'settings': {
+                'isEnabled': true,
+                'gracePeriodDays': 3,
+                'fineType': 'PERCENTAGE',
+                'fineValue': 10,
+                'paymentConfirmationBufferHours': 8,
+              },
+              'platformPaymentMethods': [
+                {
+                  'id': 'pm-1',
+                  'type': 'PAGO_MOVIL',
+                  'title': 'Pago Móvil Banesco Oficial',
+                  'accountDetails': {'phoneNumber': '0414-0001122'},
+                  'isActive': true,
+                },
+              ],
+              'paymentReports': [],
+              'recentOrders': [],
+            });
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              dioProvider.overrideWithValue(dioAccum),
+              subscriptionProvider
+                  .overrideWith(() => _FakeSubscriptionNotifier()),
+              exchangeRateProvider
+                  .overrideWith(() => _FakeExchangeRateNotifier(enabledRate)),
+            ],
+            child: const MaterialApp(
+              home: StoreDebtsScreen(storeId: 'store-accum'),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Jueves a Domingo · En acumulación'), findsOneWidget);
+        expect(
+          find.text('Comisiones acumuladas (ventana abre el lunes)'),
+          findsOneWidget,
+        );
+        expect(find.text('Cómo va tu ciclo esta semana'), findsOneWidget);
+        expect(find.text('Mié −8h'), findsOneWidget);
+        expect(
+          find.textContaining('al menos 8 horas antes del miércoles 11:59 PM VET'),
+          findsOneWidget,
+        );
+        expect(find.byTooltip('¿Cómo funciona?'), findsOneWidget);
+
+        // Open full cycle guide from AppBar help button
+        await tester.tap(find.byTooltip('¿Cómo funciona?'));
+        await tester.pumpAndSettle();
+        expect(
+          find.text('¿Cómo funciona el cobro semanal?'),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.byIcon(Icons.close));
+        await tester.pumpAndSettle();
+
+        // Open buffer guide from quick coach chip
+        final bufferChip = find.text('¿Por qué pagar 8h antes?');
+        await tester.ensureVisible(bufferChip);
+        await tester.tap(bufferChip);
+        await tester.pumpAndSettle();
+        expect(find.text('¿Por qué pagar al menos 8 h antes?'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'collapses payment accounts and hides action button when settled at zero debt',
+      (tester) async {
+        final dioZero = _buildMockDio(() async => {
+              'store': {
+                'id': 'store-zero',
+                'name': 'Tienda Al Día',
+                'status': 'ACTIVE',
+                'accumulatedCommissionDebt': 0.0,
+              },
+              'currentBilling': null,
+              'settings': {
+                'isEnabled': true,
+                'gracePeriodDays': 3,
+                'fineType': 'FIXED_USD',
+                'fineValue': 5,
+                'paymentConfirmationBufferHours': 5,
+              },
+              'platformPaymentMethods': [
+                {
+                  'id': 'pm-1',
+                  'type': 'PAGO_MOVIL',
+                  'title': 'Pago Móvil Banesco Oficial',
+                  'accountDetails': {'phoneNumber': '0414-0001122'},
+                  'isActive': true,
+                },
+              ],
+              'paymentReports': [],
+              'recentOrders': [],
+            });
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              dioProvider.overrideWithValue(dioZero),
+              subscriptionProvider
+                  .overrideWith(() => _FakeSubscriptionNotifier()),
+              exchangeRateProvider
+                  .overrideWith(() => _FakeExchangeRateNotifier(enabledRate)),
+            ],
+            child: const MaterialApp(
+              home: StoreDebtsScreen(storeId: 'store-zero'),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Tu tienda está al día'), findsOneWidget);
+        expect(find.text('Reportar Pago de Comisiones'), findsNothing);
+        expect(find.text('Cuentas oficiales de la plataforma'), findsOneWidget);
+        expect(find.text('Pago Móvil Banesco Oficial'), findsNothing);
+
+        await tester.ensureVisible(find.text('Ver cuentas'));
+        await tester.tap(find.text('Ver cuentas'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Pago Móvil Banesco Oficial'), findsWidgets);
         expect(tester.takeException(), isNull);
       },
     );

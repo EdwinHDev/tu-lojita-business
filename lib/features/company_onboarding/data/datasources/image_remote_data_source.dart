@@ -16,6 +16,12 @@ class ImageRemoteDataSourceImpl implements ImageRemoteDataSource {
 
   @override
   Future<String> uploadImage(File file) async {
+    if (!await file.exists()) {
+      throw Exception(
+        'La imagen seleccionada ya no está disponible en el dispositivo. Por favor vuelve a seleccionarla.',
+      );
+    }
+
     final fileName = file.path.split('/').last.split('\\').last;
     final ext = fileName.toLowerCase().endsWith('.png') ? 'png' : 'jpeg';
 
