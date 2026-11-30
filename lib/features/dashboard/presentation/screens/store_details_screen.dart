@@ -396,7 +396,7 @@ class _StoreDetailsScreenState extends ConsumerState<StoreDetailsScreen> {
                   size: 19,
                 ),
                 onPressed: () {
-                  final publicUrl = 'https://tulojita.com/tienda/${store.id}';
+                  final publicUrl = 'https://tulojita.app/tienda/${store.id}';
                   Clipboard.setData(ClipboardData(text: publicUrl));
                   NotificationService.showSuccess(
                     context,

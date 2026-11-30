@@ -84,9 +84,10 @@ class _OrderDisputeBottomSheetState extends ConsumerState<OrderDisputeBottomShee
 
   String _resolveImageUrl(String path) {
     var clean = path.trim();
-    if (clean.contains('img.tulojita.com')) {
-      clean = clean.replaceFirst('img.tulojita.com', 'images.tulojita.com');
-    }
+    clean = clean
+        .replaceFirst('img.tulojita.com', 'images.tulojita.app')
+        .replaceFirst('images.tulojita.com', 'images.tulojita.app')
+        .replaceFirst('img.tulojita.app', 'images.tulojita.app');
     if (clean.startsWith('http://') || clean.startsWith('https://')) {
       return clean;
     }
