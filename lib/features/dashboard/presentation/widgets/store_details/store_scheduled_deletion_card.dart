@@ -21,6 +21,7 @@ class StoreScheduledDeletionCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final graceDays = store.remainingGraceDays;
+    final isPaused = store.isDeletionPaused;
     final isSuspended = store.status.toUpperCase() == 'SUSPENDED';
     final hasDebtOrPendingReports =
         store.commissionDebt > 0 || store.pendingCommissionReportsCount > 0;
@@ -71,7 +72,9 @@ class StoreScheduledDeletionCard extends ConsumerWidget {
                       ),
                     ),
                     Text(
-                      'Eliminación definitiva en $graceDays día${graceDays == 1 ? '' : 's'}',
+                      isPaused
+                          ? 'Cuenta regresiva pausada ($graceDays día${graceDays == 1 ? '' : 's'} restante${graceDays == 1 ? '' : 's'})'
+                          : 'Eliminación definitiva en $graceDays día${graceDays == 1 ? '' : 's'}',
                       style: const TextStyle(
                         color: TuLojitaBrandColors.danger,
                         fontWeight: FontWeight.w600,
@@ -85,9 +88,11 @@ class StoreScheduledDeletionCard extends ConsumerWidget {
           ),
           const SizedBox(height: 10),
           Text(
-            remainsSuspendedOnCancel
-                ? 'Esta sucursal tiene una suspensión o deuda pendiente. Cancelar la eliminación NO la reactivará: permanecerá Suspendida hasta regularizar el pago o sanción con administración.'
-                : 'Esta sucursal está oculta a los clientes. Si no cancelas la solicitud antes de que expire el plazo, la tienda se dará de baja automáticamente.',
+            isPaused
+                ? 'La eliminación programada está pausada porque la suscripción de tu empresa venció. Al pagar la membresía, la cuenta regresiva continuará desde donde quedó.'
+                : remainsSuspendedOnCancel
+                    ? 'Esta sucursal tiene una suspensión o deuda pendiente. Cancelar la eliminación NO la reactivará: permanecerá Suspendida hasta regularizar el pago o sanción con administración.'
+                    : 'Esta sucursal está oculta a los clientes. Si no cancelas la solicitud antes de que expire el plazo, la tienda se dará de baja automáticamente.',
             style: const TextStyle(
               color: Color(0xFF7F1D1D),
               fontSize: 12,

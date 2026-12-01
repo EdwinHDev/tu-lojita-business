@@ -33,6 +33,7 @@ class StoreModel extends Store {
     super.instagram,
     super.tiktok,
     super.deletionScheduledAt,
+    super.deletionPausedAt,
     super.isDeleted = false,
     super.aiEnabled = false,
     super.companyId,
@@ -57,6 +58,10 @@ class StoreModel extends Store {
     DateTime? deletionScheduledAtDate;
     if (json['deletionScheduledAt'] != null) {
       deletionScheduledAtDate = DateTime.tryParse(json['deletionScheduledAt'].toString());
+    }
+    DateTime? deletionPausedAtDate;
+    if (json['deletionPausedAt'] != null) {
+      deletionPausedAtDate = DateTime.tryParse(json['deletionPausedAt'].toString());
     }
 
     final String? parsedCompanyId = json['companyId'] as String? ??
@@ -98,6 +103,7 @@ class StoreModel extends Store {
       instagram: json['instagram'] as String?,
       tiktok: json['tiktok'] as String?,
       deletionScheduledAt: deletionScheduledAtDate,
+      deletionPausedAt: deletionPausedAtDate,
       isDeleted: json['isDeleted'] == true,
       aiEnabled: json['aiEnabled'] == true,
       companyId: parsedCompanyId,

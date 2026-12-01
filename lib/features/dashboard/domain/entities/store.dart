@@ -72,6 +72,7 @@ class Store {
   final String? instagram;
   final String? tiktok;
   final DateTime? deletionScheduledAt;
+  final DateTime? deletionPausedAt;
   final bool isDeleted;
   final bool aiEnabled;
   final String? companyId;
@@ -114,6 +115,7 @@ class Store {
     this.instagram,
     this.tiktok,
     this.deletionScheduledAt,
+    this.deletionPausedAt,
     this.isDeleted = false,
     this.aiEnabled = false,
     this.companyId,
@@ -130,12 +132,17 @@ class Store {
       (subcategory?.isAgeRestricted == true) ||
       (subcategory?.category?.isAgeRestricted == true);
 
+  bool get isDeletionPaused =>
+      deletionScheduledAt != null && deletionPausedAt != null;
+
   bool get isScheduledForDeletion =>
-      deletionScheduledAt != null && deletionScheduledAt!.isAfter(DateTime.now());
+      deletionScheduledAt != null &&
+      (deletionPausedAt != null || deletionScheduledAt!.isAfter(DateTime.now()));
 
   int get remainingGraceDays {
     if (deletionScheduledAt == null) return 0;
-    final diff = deletionScheduledAt!.difference(DateTime.now()).inDays;
+    final referenceNow = deletionPausedAt ?? DateTime.now();
+    final diff = deletionScheduledAt!.difference(referenceNow).inDays;
     return diff < 0 ? 0 : diff + 1;
   }
 
@@ -198,6 +205,7 @@ class Store {
     String? instagram,
     String? tiktok,
     DateTime? deletionScheduledAt,
+    DateTime? deletionPausedAt,
     bool? isDeleted,
     bool? aiEnabled,
     String? companyId,
@@ -240,6 +248,7 @@ class Store {
       instagram: instagram ?? this.instagram,
       tiktok: tiktok ?? this.tiktok,
       deletionScheduledAt: deletionScheduledAt ?? this.deletionScheduledAt,
+      deletionPausedAt: deletionPausedAt ?? this.deletionPausedAt,
       isDeleted: isDeleted ?? this.isDeleted,
       aiEnabled: aiEnabled ?? this.aiEnabled,
       companyId: companyId ?? this.companyId,

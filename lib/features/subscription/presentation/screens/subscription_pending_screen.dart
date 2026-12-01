@@ -178,14 +178,96 @@ class _SubscriptionPendingScreenState
 
               const SizedBox(height: 14),
 
-              Text(
-                'Hemos recibido tu pago de la membresía mensual de \$20.00 USD. Nuestro equipo administrativo está validando la transferencia en un lapso estimado de 24 a 72 horas hábiles.',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 14,
-                  height: 1.5,
-                  color: isDark ? Colors.grey[400] : Colors.grey[600],
-                ),
+              Builder(
+                builder: (context) {
+                  final pending = subState.pendingPaymentBreakdown;
+                  final paidAmount = pending?.totalAmount ??
+                      subState.paymentBreakdown?.membershipTotalDue ??
+                      20.0;
+                  final allocations = pending?.commissionAllocations ?? const [];
+                  return Column(
+                    children: [
+                      Text(
+                        'Hemos recibido tu comprobante por \$${paidAmount.toStringAsFixed(2)} USD. Nuestro equipo administrativo está validando la transferencia en un lapso estimado de 24 a 72 horas hábiles.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 14,
+                          height: 1.5,
+                          color: isDark ? Colors.grey[400] : Colors.grey[600],
+                        ),
+                      ),
+                      if (pending != null && allocations.isNotEmpty) ...[
+                        const SizedBox(height: 16),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: isDark
+                                ? const Color(0xFF1E293B)
+                                : Colors.white,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: isDark
+                                  ? const Color(0xFF334155)
+                                  : const Color(0xFFE2E8F0),
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Detalle del comprobante enviado:',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  const Text('Membresía',
+                                      style: TextStyle(fontSize: 12)),
+                                  Text(
+                                    '\$${pending.subscriptionAmount.toStringAsFixed(2)}',
+                                    style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700),
+                                  ),
+                                ],
+                              ),
+                              ...allocations.map(
+                                (a) => Padding(
+                                  padding: const EdgeInsets.only(top: 4),
+                                  child: Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          'Comisiones · ${a.displayLabel}',
+                                          style: const TextStyle(fontSize: 12),
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                      Text(
+                                        '\$${a.amount.toStringAsFixed(2)}',
+                                        style: const TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ],
+                  );
+                },
               ),
 
               const SizedBox(height: 28),

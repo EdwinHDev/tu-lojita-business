@@ -417,6 +417,7 @@ class _StoreSettingsScreenState extends ConsumerState<StoreSettingsScreen> {
         store.commissionDebt > 0 || store.pendingCommissionReportsCount > 0;
     final hasLifecycleLock = isSuspended || hasDebtOrPendingReports;
     final isDeleting = store.isScheduledForDeletion;
+    final isDeletionPaused = store.isDeletionPaused;
     final isInactive =
         normalizedStatus == 'INACTIVE' && !isDeleting && !isSuspended;
     final isActive = normalizedStatus == 'ACTIVE' && !isDeleting && !isSuspended;
@@ -429,7 +430,9 @@ class _StoreSettingsScreenState extends ConsumerState<StoreSettingsScreen> {
     if (isDeleting) {
       badgeBg = const Color(0xFFFEF2F2);
       badgeText = const Color(0xFFDC2626);
-      badgeLabel = 'Baja programada (${store.remainingGraceDays}d)';
+      badgeLabel = isDeletionPaused
+          ? 'Baja pausada (${store.remainingGraceDays}d)'
+          : 'Baja programada (${store.remainingGraceDays}d)';
       badgeIcon = Icons.delete_forever_rounded;
     } else if (isSuspended) {
       badgeBg = const Color(0xFFFEF2F2);
@@ -548,7 +551,9 @@ class _StoreSettingsScreenState extends ConsumerState<StoreSettingsScreen> {
                       const Icon(Icons.info_outline, size: 16, color: Color(0xFFE11D48)),
                       const SizedBox(width: 6),
                       Text(
-                        'Baja definitiva en ${store.remainingGraceDays} días',
+                        isDeletionPaused
+                            ? 'Baja pausada por membresía (${store.remainingGraceDays} días restantes)'
+                            : 'Baja definitiva en ${store.remainingGraceDays} días',
                         style: const TextStyle(
                           fontWeight: FontWeight.bold,
                           color: Color(0xFF9F1239),
@@ -559,9 +564,11 @@ class _StoreSettingsScreenState extends ConsumerState<StoreSettingsScreen> {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    hasLifecycleLock
-                        ? 'Esta $subjectLabel tiene una suspensión o deuda pendiente con la plataforma. Si cancelas la eliminación programada, permanecerá en estado Suspendida y no se reactivará hasta regularizar pagos o apelaciones.'
-                        : 'Esta $subjectLabel está oculta para compras. Si cambias de opinión, puedes cancelar la eliminación ahora y restaurar sus operaciones sin perder ningún dato.',
+                    isDeletionPaused
+                        ? 'La cuenta regresiva está detenida porque la membresía empresarial se encuentra suspendida. Al pagarla, continuará donde quedó.'
+                        : hasLifecycleLock
+                            ? 'Esta $subjectLabel tiene una suspensión o deuda pendiente con la plataforma. Si cancelas la eliminación programada, permanecerá en estado Suspendida y no se reactivará hasta regularizar pagos o apelaciones.'
+                            : 'Esta $subjectLabel está oculta para compras. Si cambias de opinión, puedes cancelar la eliminación ahora y restaurar sus operaciones sin perder ningún dato.',
                     style: const TextStyle(fontSize: 12, color: Color(0xFF475569), height: 1.35),
                   ),
                   const SizedBox(height: 12),
